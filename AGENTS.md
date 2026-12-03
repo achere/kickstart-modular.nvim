@@ -59,6 +59,14 @@ with the next `upstream` merge.
   overwrite it. A plugin update can break this: the cursor then stays on the first
   hunk, with no message. diffview's `--selected-row` was rejected: it moves the new
   side only, and needs a repo-relative `--selected-file`.
+- Git pairs a rename only when both paths pass the pathspec, so `:Review a..b --
+  new/path` alone showed a renamed file as a whole-file add. `add_rename_partners`
+  (`review.lua`) works around this. It runs one `git diff -z --name-status` with no
+  paths, and adds the other path of each rename as an absolute path. It runs in the
+  command, not in `open_diff`, because it uses git only. It is a workaround for
+  diffview-plus, which passes the pathspec to git as it is. When `vim.pack.update`
+  brings a diffview-plus that pairs renames itself, delete `add_rename_partners`.
+  A folder that covers one side of a rename still shows a whole-file add or delete.
 - md-render (`custom/plugins/md-render.lua`) renders at the window width through
   `vim.g.md_render_max_width`; it needs md-render >= f371b88. `nvim-pack-lock.json` is
   git-ignored, so each machine needs `vim.pack.update` to get that revision.

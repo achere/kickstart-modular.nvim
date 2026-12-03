@@ -26,7 +26,11 @@
 --   -- {path}...    Show only the changes under these paths. Paths are relative
 --                   to nvim's current folder. Escape a space in a path with a
 --                   backslash. Without paths, the current folder is used: from
---                   the repo root, that is the whole range.
+--                   the repo root, that is the whole range. A file path that
+--                   names one side of a rename (old or new path) shows the
+--                   renamed file: the other path is added. A folder or glob
+--                   that covers only one side of a rename shows a whole-file
+--                   add or delete.
 --
 -- The repo is the one that contains nvim's current folder, not the repo of the
 -- current buffer. The diff opens in a new tab; the other tabs stay normal
@@ -92,6 +96,60 @@ local function open_diff(cwd, range, paths, land)
   tab = tab or vim.api.nvim_get_current_tabpage() -- no event inside `open`: the new tab is current
 end
 
+-- Git pairs a renamed file only when both of its paths pass the pathspec. A path
+-- that names one side of a rename shows as a whole-file add (the new path) or a
+-- whole-file delete (the old path). Return `paths` plus the other path of each
+-- rename that one of them names, so diffview shows the pair as one renamed file.
+--
+-- The probe is the same diff with no paths. Like diffview's own diff, it has no
+-- rename flag, so `diff.renames` pairs the same files. Only renames count: the
+-- source of a copy (`diff.renames=copies`) is a modified file, so adding it
+-- would show one more file. Git prints paths from the repo root, so each path is
+-- looked up from the root and its partner is passed as an absolute path: it can
+-- be outside the current folder. Folders and globs match no entry and stay as
+-- they are. If git fails, the paths stay as they are.
+--
+-- Remove this once diffview-plus pairs renames across a pathspec itself (see
+-- AGENTS.md). Until then, the two do not conflict.
+local function add_rename_partners(cwd, range, paths)
+  local function git(args) return vim.system(vim.list_extend({ 'git' }, args), { cwd = cwd, text = true }):wait() end
+  local where = git { 'rev-parse', '--show-toplevel', '--show-prefix' }
+  local diff = git { 'diff', '-z', '--name-status', range }
+  if where.code ~= 0 or diff.code ~= 0 then return paths end
+  local top, prefix = unpack(vim.split(where.stdout, '\n'))
+
+  -- Records: status\0path\0, or for a rename or copy status\0old\0new\0.
+  local partner = {}
+  local fields = vim.split(diff.stdout, '\0', { plain = true })
+  local i = 1
+  while i <= #fields do
+    local status = fields[i]:sub(1, 1)
+    if status == 'R' or status == 'C' then
+      local old, new = fields[i + 1], fields[i + 2]
+      if status == 'R' and old and new then
+        partner[old], partner[new] = new, old
+      end
+      i = i + 3
+    else
+      i = i + (status == '' and 1 or 2)
+    end
+  end
+
+  local out, seen = vim.list_extend({}, paths), {}
+  local roots = vim.tbl_map(function(p) return vim.fs.normalize(prefix .. p) end, paths)
+  for _, r in ipairs(roots) do
+    seen[r] = true
+  end
+  for _, r in ipairs(roots) do
+    local other = partner[r]
+    if other and not seen[other] then
+      seen[other] = true
+      out[#out + 1] = top .. '/' .. other
+    end
+  end
+  return out
+end
+
 -- `^{commit}` makes git look the object up: a well-formed full SHA alone passes
 -- `--verify` even when the commit is not in the repo (e.g. a shallow checkout).
 local function has_commit(cwd, rev) return vim.system({ 'git', 'rev-parse', '--verify', '--quiet', rev .. '^{commit}' }, { cwd = cwd }):wait().code == 0 end
@@ -115,7 +173,7 @@ vim.api.nvim_create_user_command('Review', function(cmd)
   for _, rev in ipairs { base, head } do
     if not has_commit(cwd, rev) then return fail(('no commit %s here. A shallow checkout may not have it: fetch it first.'):format(rev)) end
   end
-  open_diff(cwd, range, #paths > 0 and paths or { '.' }, land)
+  open_diff(cwd, range, #paths > 0 and add_rename_partners(cwd, range, paths) or { '.' }, land)
 end, { nargs = '+', desc = 'Show the changes of a commit range under the current folder' })
 
 -- vim: ts=2 sts=2 sw=2 et
