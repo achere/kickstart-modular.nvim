@@ -10,6 +10,14 @@ vim.pack.add {
   gh 'dlyongemallo/diffview-plus.nvim',
 }
 
+-- [[ Filler rows ]]
+-- Rows that pad one side of a diff where the other side has extra lines are
+-- drawn with the 'fillchars' diff character. The default '-' fills the row and
+-- reads as a horizontal rule. A diagonal hatch reads as "no lines here". Colour:
+-- DiffDelete, which diffview maps to DiffviewDiffDeleteDim (Comment grey).
+-- 'fillchars' is global, so plain :diffthis diffs get the hatch too.
+vim.opt.fillchars:append { diff = '╱' }
+
 -- [[ Diff window highlights ]]
 -- Applied per diff window through 'winhighlight' (see the hook below), derived
 -- from the colorscheme and rebuilt on ColorScheme.
